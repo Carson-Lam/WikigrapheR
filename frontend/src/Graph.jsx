@@ -11,6 +11,9 @@ function Graph({ data }) {
     const [highlightNodes, setHighlightNodes] = useState(new Set());
     const [highlightLinks, setHighlightLinks] = useState(new Set());
     const [isOpen, setIsOpen] = useState(false);
+    const [sizeByConnections, setSizeByConnections] = useState(true);
+    const [showArrows, setShowArrows] = useState(false);
+    const [showInDegree, setShowInDegree] = useState(true);
     const totalAvailableNodes = data?.nodes?.length || 0;
 
     // ============================================
@@ -23,7 +26,7 @@ function Graph({ data }) {
         // Color nodes by their depth (distance from starting page)
         const getNodeColor = (depth) => {
             const colors = {
-                0: '#1755d3ff', // starting page
+                0: '#2ecc71', // starting page (source)
                 1: '#7b8ceaff', // 1 click away
                 2: '#95a98fff', // 2 clicks away
                 3: '#9a8f74', // 3+ clicks away
@@ -42,14 +45,42 @@ function Graph({ data }) {
         const nodesToDisplay = filteredNodes.slice(0, maxNodesToShow);
         const nodeIds = new Set(nodesToDisplay.map(n => n.id));
 
+        // Transform links: only include links between visible nodes
+        const links = data.edges
+            .filter(edge => nodeIds.has(edge.source) && nodeIds.has(edge.target) && edge.source !== edge.target)
+            .map(edge => ({
+                source: edge.source,
+                target: edge.target,
+            }));
+
+        // Count in-degree: visible links pointing to each node
+        const inDegree = {};
+        links.forEach(link => {
+            inDegree[link.target] = (inDegree[link.target] || 0) + 1;
+        });
+
+        // Min/max in-degree among visible nodes
+        const degrees = nodesToDisplay.map(n => inDegree[n.id] || 0);
+        const minInDegree = Math.min(...degrees);
+        const maxInDegree = Math.max(...degrees);
+        const degreeSpan = maxInDegree - minInDegree;
+
+        // Scale radius proportionally between the available min and max in-degree
+        const MIN_RADIUS = 6;
+        const MAX_RADIUS = 28;
+        const getNodeRadius = (id) => {
+            if (degreeSpan <= 0) return MIN_RADIUS;
+            const degree = inDegree[id] || 0;
+            return MIN_RADIUS + (MAX_RADIUS - MIN_RADIUS) * ((degree - minInDegree) / degreeSpan);
+        };
+
         // Transform nodes: add display properties
         const nodes = nodesToDisplay.map(node => {
 
             // URL Encoding, decode UTF special character in URL
-            let label = node.label;
             try {
                 node.label = decodeURIComponent(node.label)
-            } catch (e) { 
+            } catch {
                 // Fallback to original URL component 
             }
 
@@ -58,17 +89,12 @@ function Graph({ data }) {
                 name: node.label.replace(/_/g, ' '),
                 depth: node.depth,
                 color: getNodeColor(node.depth),
-                val: 70 - (node.depth * 17), // Center node is bigger
+                inDegree: inDegree[node.id] || 0,
+                val: sizeByConnections
+                    ? getNodeRadius(node.id) // Size by in-connections (min/max normalized)
+                    : 70 - (node.depth * 17), // Original depth-based size
             };
         });
-
-        // Transform links: only include links between visible nodes
-        const links = data.edges
-            .filter(edge => nodeIds.has(edge.source) && nodeIds.has(edge.target) && edge.source !== edge.target)
-            .map(edge => ({
-                source: edge.source,
-                target: edge.target,
-            }));
 
         console.log(`Displaying ${nodes.length} nodes, ${links.length} links`);
         setGraphData({ nodes, links });
@@ -86,7 +112,7 @@ function Graph({ data }) {
                 graphRef.current.d3Force('y', d3.forceY(0).strength(0.01));
             }
         }, 100);
-    }, [data, maxNodesToShow, filterDepth]);
+    }, [data, maxNodesToShow, filterDepth, sizeByConnections]);
 
     // Update options slider as nodes get added 
     useEffect(() => {
@@ -132,6 +158,15 @@ function Graph({ data }) {
         }
     }, [graphData]);
 
+    // Recenter handler: pan and zoom back to the source (depth 0) node
+    const handleRecenter = useCallback(() => {
+        if (!graphData || !graphRef.current) return;
+        const sourceNode = graphData.nodes.find(n => n.depth === 0);
+        if (!sourceNode || !Number.isFinite(sourceNode.x) || !Number.isFinite(sourceNode.y)) return;
+        graphRef.current.centerAt(sourceNode.x, sourceNode.y, 800);
+        graphRef.current.zoom(2.5, 800);
+    }, [graphData]);
+
     // ============================================
     // SECTION 3: CUSTOM RENDERING
     // ============================================
@@ -152,6 +187,17 @@ function Graph({ data }) {
         ctx.lineWidth = isHighlighted ? 2 : 1;
         ctx.stroke();
         ctx.globalAlpha = 1;
+
+        // Draw in-connection count inside the node
+        if (showInDegree && node.inDegree > 0) {
+            ctx.font = `600 ${node.val * 0.9}px -apple-system, BlinkMacSystemFont, "Segoe UI"`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = '#ffffff';
+            ctx.globalAlpha = (isHighlighted || highlightNodes.size === 0) ? 1 : 0.5;
+            ctx.fillText(String(node.inDegree), node.x, node.y);
+            ctx.globalAlpha = 1;
+        }
         
         // Draw label 
         const fontSize = 15 / globalScale;
@@ -162,7 +208,7 @@ function Graph({ data }) {
         ctx.globalAlpha = isHighlighted || highlightNodes.size === 0 ? 1 : 0; 
         ctx.fillText(node.name, node.x, node.y + node.val + 2);
 
-    }, [highlightNodes]);
+    }, [highlightNodes, showInDegree]);
 
     // Custom link rendering: draw lines with arrows
     const paintLink = useCallback((link, ctx) => {
@@ -178,8 +224,8 @@ function Graph({ data }) {
         ctx.stroke();
         ctx.globalAlpha = 1;
         
-        // Draw arrows
-        if (isHighlighted) {
+        // Draw arrows: all links when toggled on, otherwise only highlighted links
+        if (showArrows || isHighlighted) {
             const arrowSize = 10;
             const angle = Math.atan2(link.target.y - link.source.y, link.target.x - link.source.x);
             
@@ -199,7 +245,7 @@ function Graph({ data }) {
             ctx.fill();
             ctx.restore();
         }
-    }, [highlightLinks]);
+    }, [highlightLinks, showArrows]);
 
     // ============================================
     // SECTION 4: RENDER UI
@@ -207,6 +253,14 @@ function Graph({ data }) {
     return (
         <div id="graphContainer">
             <div id="graphCanvas">
+                {/* Recenter on the source (depth 0) node */}
+                <button
+                    id="recenterButton"
+                    onClick={handleRecenter}
+                    title="Recenter on the source page"
+                >
+                    ⌖ Recenter
+                </button>
                 {/* Instructions start */}
                 <div id="dropDown">
                     <button onClick={() => setIsOpen(!isOpen)} id="dropDownButton">
@@ -253,6 +307,62 @@ function Graph({ data }) {
                                     <option value="2">Up to Depth 2</option>
                                     <option value="3">Up to Depth 3</option>
                                 </select>
+                            </div>
+                            <div className="option">
+                                <label className="optionsText toggleLabel">
+                                    <input
+                                        type="checkbox"
+                                        checked={sizeByConnections}
+                                        onChange={(e) => setSizeByConnections(e.target.checked)}
+                                    />
+                                    Size by connections
+                                </label>
+                                <div
+                                    style={{
+                                        fontSize: "0.9rem",
+                                        color: "#54595d"
+                                    }}
+                                >
+                                    {sizeByConnections
+                                        ? "Radius scales with in-connections (min → max)"
+                                        : "Radius based on depth from source"}
+                                </div>
+                            </div>
+                            <div className="option">
+                                <label className="optionsText toggleLabel">
+                                    <input
+                                        type="checkbox"
+                                        checked={showArrows}
+                                        onChange={(e) => setShowArrows(e.target.checked)}
+                                    />
+                                    Arrows on all links
+                                </label>
+                                <div
+                                    style={{
+                                        fontSize: "0.9rem",
+                                        color: "#54595d"
+                                    }}
+                                >
+                                    Hovered links always show arrows
+                                </div>
+                            </div>
+                            <div className="option">
+                                <label className="optionsText toggleLabel">
+                                    <input
+                                        type="checkbox"
+                                        checked={showInDegree}
+                                        onChange={(e) => setShowInDegree(e.target.checked)}
+                                    />
+                                    In-connection count
+                                </label>
+                                <div
+                                    style={{
+                                        fontSize: "0.9rem",
+                                        color: "#54595d"
+                                    }}
+                                >
+                                    Number of incoming links shown inside each node
+                                </div>
                             </div>
                         </div> 
                     )}
