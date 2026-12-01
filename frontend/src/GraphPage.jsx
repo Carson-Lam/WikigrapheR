@@ -160,11 +160,12 @@ function GraphPage() {
                     <strong>Click</strong> to open Wikipedia page<br/>
                     <strong>Scroll</strong> to zoom in/out graph<br/>
                     <strong>Drag</strong> to pan around graph<br/>
-                    <strong>Hover</strong> to highlight connections
+                    <strong>Hover</strong> to highlight connections<br/>
+                    <strong>Recenter</strong> to return to the source page
                 </div>
                 <div>
                     <strong>Color Legend:</strong><br/>
-                    <span style={{ color: '#1755d3ff', fontSize:"25px"}}>●</span> Starting page <br/>
+                    <span style={{ color: '#2ecc71', fontSize:"25px"}}>●</span> Starting page <br/>
                     <span style={{ color: '#7b8ceaff', fontSize:"25px"}}> ●</span> 1 link away  <br/>
                     <span style={{ color: '#95a98fff', fontSize:"25px"}}> ●</span> 2 links away <br/>
                     <span style={{ color: '#9a8f74', fontSize:"25px"}}> ●</span> 3+ links away<br/>
